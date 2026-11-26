@@ -47,7 +47,9 @@ select,.seg button{font:inherit;color:var(--text);background:var(--card);border:
 
 /* table */
 .tbl-card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
-.scroller{overflow-x:auto;scrollbar-color:rgba(230,230,230,.2) transparent}
+.scroller,.topscroll{overflow-x:auto;scrollbar-color:rgba(230,230,230,.2) transparent}
+.topscroll{border-bottom:1px solid var(--line)}
+.topscroll div{height:1px}
 table{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%}
 th,td{padding:0 10px;height:34px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
 thead th{position:sticky;top:0;background:var(--card);z-index:3;height:44px;font-weight:500;color:var(--muted);font-size:11px;vertical-align:middle}
@@ -112,6 +114,7 @@ tbody tr:not(.sec):hover td{border-bottom-color:var(--line2)}
   <section class="kpis" id="kpis"></section>
 
   <div class="tbl-card">
+    <div class="topscroll" id="topscroll"><div></div></div>
     <div class="scroller" id="scroller"><table id="tbl"></table></div>
     <div class="foot">
       <div class="lg" id="legend"></div>
@@ -376,8 +379,17 @@ function render(scroll=true){
     ? `<span>peor</span><span class="sw" style="background:linear-gradient(90deg,rgba(${C.bad},.48),rgba(${C.bad},.06),rgba(${C.ok},.06),rgba(${C.ok},.48))"></span><span>mejor</span><span style="margin-left:14px">volumen</span><span class="sw" style="width:60px;background:linear-gradient(90deg,rgba(${C.or},.04),rgba(${C.or},.44))"></span>`
     : `<span>empeoró</span><span class="sw" style="background:linear-gradient(90deg,rgba(${C.bad},.48),rgba(${C.bad},.06),rgba(${C.ok},.06),rgba(${C.ok},.48))"></span><span>mejoró</span><span style="margin-left:14px">${mode==='dod'?'contra el día anterior':'contra el mismo día del mes anterior'}</span>`;
 
+  syncTopScroll();
   if(scroll){const sc=document.getElementById('scroller');const t=sc.querySelector('th.today');sc.scrollLeft=t?t.offsetLeft-sc.clientWidth+160:0;}
 }
+
+// barra de scroll arriba de la tabla, espejo de la de abajo
+const sc=document.getElementById('scroller'), top_=document.getElementById('topscroll');
+function syncTopScroll(){top_.firstElementChild.style.width=sc.scrollWidth+'px';top_.style.display=sc.scrollWidth>sc.clientWidth?'':'none';top_.scrollLeft=sc.scrollLeft;}
+const mirror=(from,to)=>()=>{if(to.scrollLeft!==from.scrollLeft)to.scrollLeft=from.scrollLeft;};
+sc.addEventListener('scroll',mirror(sc,top_));
+top_.addEventListener('scroll',mirror(top_,sc));
+addEventListener('resize',syncTopScroll);
 
 // ---------- tooltip ----------
 const tip=document.getElementById('tip');
