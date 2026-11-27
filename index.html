@@ -34,6 +34,23 @@ select,.seg button{font:inherit;color:var(--text);background:var(--card);border:
 .seg button.on{background:rgba(255,112,10,.14);color:var(--text)}
 
 .aviso{background:rgba(255,216,138,.08);border:1px solid rgba(255,216,138,.3);color:#ffd88a;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:12.5px}
+.btnobj{font:inherit;color:var(--text);background:rgba(255,112,10,.14);border:1px solid rgba(255,112,10,.45);border-radius:8px;padding:7px 12px;cursor:pointer}
+dialog#objdlg{background:var(--card);color:var(--text);border:1px solid var(--line2);border-radius:14px;padding:0;width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 48px)}
+dialog#objdlg::backdrop{background:rgba(0,0,0,.6)}
+.dlg-h{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.dlg-h h2{font-size:16px;font-weight:600}
+.dlg-b{padding:8px 20px 16px;overflow:auto;max-height:calc(100vh - 220px)}
+.dlg-b h3{color:var(--orange);font-size:11px;letter-spacing:.12em;text-transform:uppercase;margin:14px 0 6px}
+.dlg-b label{display:grid;grid-template-columns:1fr 150px;align-items:center;gap:12px;padding:5px 0;border-bottom:1px solid var(--line)}
+.dlg-b label small{display:block;color:var(--faint);font-size:11px}
+.dlg-b input{font:inherit;font-family:'General Sans',sans-serif;text-align:right;color:var(--text);background:var(--bg);border:1px solid var(--line2);border-radius:7px;padding:6px 8px;width:100%}
+.dlg-b input.err{border-color:var(--bad)}
+.dlg-f{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 20px;border-top:1px solid var(--line)}
+.dlg-f .msg{color:var(--muted);font-size:12px}
+.dlg-f .msg.err{color:var(--badT)}
+.dlg-btn{font:inherit;border-radius:8px;padding:8px 14px;cursor:pointer;border:1px solid var(--line2);background:transparent;color:var(--text)}
+.dlg-btn.pri{background:var(--orange);border-color:var(--orange);color:#191919;font-weight:600}
+.dlg-x{background:none;border:0;color:var(--muted);font-size:20px;cursor:pointer}
 /* kpis */
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:22px}
 .kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
@@ -56,7 +73,10 @@ thead th{position:sticky;top:0;background:var(--card);z-index:3;height:44px;font
 thead th .dn{display:block;color:var(--text);font-size:13px;font-weight:600}
 thead th.we .dn{color:var(--muted)}
 th.m,td.m{position:sticky;left:0;z-index:2;background:var(--card);text-align:left;min-width:240px;padding-left:18px;color:var(--text)}
-th.t,td.t{position:sticky;left:240px;z-index:2;background:#232323;min-width:92px;border-right:1px solid var(--line2);font-weight:600}
+th.t,td.t{position:sticky;left:240px;z-index:2;background:#232323;min-width:92px;font-weight:600}
+th.od,td.od{position:sticky;left:332px;z-index:2;background:#232323;min-width:88px;border-right:1px solid var(--line2);color:var(--muted);font-family:'General Sans',sans-serif;font-variant-numeric:tabular-nums}
+thead th.od{z-index:4}
+tr.sec td.od{background:#1c1c1c}
 thead th.m,thead th.t{z-index:4}
 td.d{min-width:76px;font-weight:500}
 td.d.fut{color:var(--faint)}
@@ -89,7 +109,7 @@ tbody tr:not(.sec):hover td{border-bottom-color:var(--line2)}
 #tip .h{color:var(--muted);font-size:11px;margin-bottom:6px}
 #tip .r{display:flex;justify-content:space-between;gap:14px;margin-top:3px}
 #tip .r span:first-child{color:var(--muted)}
-@media (max-width:700px){.wrap{padding:16px}th.m,td.m{min-width:150px}th.t,td.t{left:150px}}
+@media (max-width:700px){.wrap{padding:16px}th.m,td.m{min-width:150px}th.t,td.t{left:150px}th.od,td.od{left:242px}}
 </style>
 </head>
 <body>
@@ -107,6 +127,7 @@ tbody tr:not(.sec):hover td{border-bottom-color:var(--line2)}
         <button data-m="dod">vs día anterior</button>
         <button data-m="mom">vs mismo día mes ant.</button>
       </div>
+      <button class="btnobj" id="objbtn" type="button">Objetivos del mes</button>
     </div>
   </header>
   <div id="aviso" class="aviso" style="display:none"></div>
@@ -130,6 +151,7 @@ tbody tr:not(.sec):hover td{border-bottom-color:var(--line2)}
   </p>
 </div>
 <div id="tip"></div>
+<dialog id="objdlg"></dialog>
 
 <script>
 // ---------- datos: Supabase, vista legion_status_diario (una fila por día) ----------
@@ -145,6 +167,8 @@ const MAP={o:'ordenes',f:'facturacion',u:'unidades',pl:'lineas_producto',po:'ord
 const FIELDS=Object.keys(MAP).filter(f=>f!=='objF'&&f!=='objO');
 const DAY={}; // 'YYYY-MM-DD' -> registro
 const OBJ_MES={}; // 'YYYY-MM' -> objetivo mensual de facturación de la tabla `objetivos` (control)
+const CLIENTE='legion'; // clave del seller en status_diario_objetivos
+const OBJM={}; // 'YYYY-MM' -> {métrica: valor mensual}
 const ACOS_LIM={}; // 'YYYY-MM' -> ACOS límite como fracción (en `objetivos` se guarda en puntos: 1.5 = 1,5 %)
 let loadError=null, loadWarn=null;
 async function sbGet(path){
@@ -167,13 +191,18 @@ const TODAY=`${nowAR.year}-${nowAR.month}-${nowAR.day}`;
 let LAST_LOAD=null; // {date,hm}: última carga de Tiendanube, hora Argentina
 
 // ---------- carga ----------
+function setObjm(rows){
+  Object.keys(OBJM).forEach(k=>delete OBJM[k]);
+  (Array.isArray(rows)?rows:[]).forEach(r=>{const v=Number(r.valor);if(!/^\d{4}-\d{2}$/.test(r.mes)||!isFinite(v))return;(OBJM[r.mes]=OBJM[r.mes]||{})[r.metrica]=v;});
+}
 async function loadAll(){
   const [ty,tm]=TODAY.split('-').map(Number);
   const d0=new Date(ty,tm-13,1), desde=key(d0.getFullYear(),d0.getMonth()+1,1); // 13 meses: alcanza para comparar contra el mes anterior
-  const [rows,mensual,ult]=await Promise.all([
+  const [rows,mensual,ult,objm]=await Promise.all([
     sbGet(`legion_status_diario?select=*&fecha=gte.${desde}&order=fecha`),
     sbGet(`objetivos?select=fecha,facturacion,acos_limite&cliente=ilike.legi*n%20extranjera&fecha=like.*-20*`),
-    sbGet(`legion_tiendanube_orders?select=loaded_at&order=loaded_at.desc&limit=1`)
+    sbGet(`legion_tiendanube_orders?select=loaded_at&order=loaded_at.desc&limit=1`),
+    sbGet(`status_diario_objetivos?select=mes,metrica,valor&cliente=eq.${CLIENTE}`)
   ]);
   if(!Array.isArray(rows)) throw new Error('respuesta inesperada de legion_status_diario');
   if(rows.length>=1000) loadWarn='La consulta llegó al límite de 1000 filas: puede faltar el final del período.';
@@ -184,6 +213,7 @@ async function loadAll(){
     DAY[r.fecha]=o;
   });
   (Array.isArray(mensual)?mensual:[]).forEach(r=>{const m=/^(\d{2})-(\d{4})$/.exec(r.fecha||'');if(!m)return;const k=m[2]+'-'+m[1];if(r.facturacion!=null)OBJ_MES[k]=Number(r.facturacion);const L=Number(r.acos_limite);if(r.acos_limite!=null&&isFinite(L)&&L>0)ACOS_LIM[k]=L/100;});
+  setObjm(objm);
   if(Array.isArray(ult)&&ult[0]&&ult[0].loaded_at){const p=arParts(new Date(ult[0].loaded_at));LAST_LOAD={date:`${p.year}-${p.month}-${p.day}`,hm:`${p.hour}:${p.minute}`};}
 }
 
@@ -211,28 +241,35 @@ const METRICS = [
   {id:'cpm',   l:'CPM',              fmt:'$k', dir:-1, v:r=>div(r.msp*1000,r.mim)},
   {id:'mctr',  l:'CTR',              fmt:'%', dir:1, v:r=>div(r.mck,r.mim)},
   {id:'lpv',   l:'Visitas a la landing', fmt:'n', dir:1, v:r=>r.lpv},
-  {id:'atc',   l:'Agregados al carrito', fmt:'n', dir:1, v:r=>r.atc},
   {id:'mpu',   l:'Compras',          fmt:'n', dir:1, v:r=>r.mpu},
   {id:'mcvr',  l:'Tasa de conversión', fmt:'%', dir:1, v:r=>div(r.mpu,r.lpv), hint:'compras / visitas'},
   {id:'mcpa',  l:'Costo por compra', fmt:'$k', dir:-1, v:r=>div(r.msp,r.mpu)},
   {id:'macos', l:'ACOS',             fmt:'%', dir:-1, v:r=>div(r.msp,r.mv), hint:'valor Meta'},
   {sec:'Google Ads'},
   {id:'gsp',   l:'Inversión',        fmt:'$', dir:0, v:r=>r.gsp},
-  {id:'gbsp',  l:'Search Brand',     fmt:'$', dir:0, v:r=>r.bsp, sub:true},
-  {id:'gpsp',  l:'Performance Max',  fmt:'$', dir:0, v:r=>r.psp, sub:true},
   {id:'gim',   l:'Impresiones',      fmt:'n', dir:0, v:r=>r.gim},
-  {id:'gcpm',  l:'CPM',              fmt:'$k', dir:-1, v:r=>div(r.gsp*1000,r.gim)},
   {id:'gck',   l:'Clics',            fmt:'n', dir:1, v:r=>r.gck},
   {id:'gctr',  l:'CTR',              fmt:'%', dir:1, v:r=>div(r.gck,r.gim)},
   {id:'gcpc',  l:'CPC',              fmt:'$k', dir:-1, v:r=>div(r.gsp,r.gck)},
-  {id:'gbcpc', l:'CPC Search Brand', fmt:'$k', dir:-1, v:r=>div(r.bsp,r.bck), sub:true},
-  {id:'gpcpc', l:'CPC Performance Max', fmt:'$k', dir:-1, v:r=>div(r.psp,r.pck), sub:true},
-  {id:'gas',   l:'Sesiones',         fmt:'n', dir:1, v:r=>r.gas, hint:'GA4', lag:true},
   {id:'gat',   l:'Transacciones',    fmt:'n', dir:1, v:r=>r.gat, hint:'GA4', lag:true},
   {id:'gcvr',  l:'Tasa de conversión', fmt:'%2', dir:1, v:r=>div(r.gat,r.gas), hint:'GA4', lag:true},
   {id:'gcpa',  l:'Costo por transacc.', fmt:'$k', dir:-1, v:r=>div(r.gsp,r.gat), hint:'GA4', lag:true},
   {id:'gacos', l:'ACOS',             fmt:'%', dir:-1, v:r=>div(r.gsp,r.gar), hint:'GA4', lag:true},
 ];
+
+// ---------- objetivos manuales (tabla status_diario_objetivos) ----------
+// Facturación y órdenes salen de la planilla diaria y el ACOS total del límite de `objetivos`: no se cargan acá.
+const NO_EDIT=new Set(['fact','objF','cumF','ped','objO','acos']);
+// volúmenes: el objetivo mensual es un total y el diario es total ÷ días del mes; el resto son tasas (el diario = el mensual)
+const SUM=new Set(['inv','msp','lpv','mpu','gsp','gim','gck','gat','ses']);
+const editable=m=>m.id&&!NO_EDIT.has(m.id);
+function objDiario(m,ymk,dim,objMes,isCur){
+  if(m.id==='fact'||m.id==='ped'){const f=m.id==='fact'?'objF':'objO';const t=DAY[TODAY];
+    return isCur&&t&&t[f]!=null?t[f]:(objMes[f]!=null?objMes[f]/dim:null);}
+  if(m.id==='acos') return ACOS_LIM[ymk]??null;
+  const v=OBJM[ymk]&&OBJM[ymk][m.id]; if(v==null) return null;
+  return SUM.has(m.id)?v/dim:v;
+}
 
 // ---------- formato ----------
 const nf0=new Intl.NumberFormat('es-AR',{maximumFractionDigits:0});
@@ -354,14 +391,14 @@ function render(scroll=true){
 
   // tabla
   const wd=['Do','Lu','Ma','Mi','Ju','Vi','Sá'];
-  let h='<thead><tr><th class="m">Métrica</th><th class="t">'+(isCur?'Mes a hoy':'Mes')+'</th>';
+  let h='<thead><tr><th class="m">Métrica</th><th class="t">'+(isCur?'Mes a hoy':'Mes')+'</th><th class="od">Obj. diario</th>';
   days.forEach(k=>{const d=new Date(k+'T12:00');const we=d.getDay()===0||d.getDay()===6;
     h+=`<th class="${we?'we ':''}${k===TODAY?'today':''}">${k===TODAY?'Hoy '+hora:wd[d.getDay()]}<span class="dn">${d.getDate()}</span></th>`;});
   h+='</tr></thead><tbody>';
   METRICS.forEach(m=>{
-    if(m.sec){h+=`<tr class="sec"><td class="m">${m.sec}</td><td class="t"></td><td colspan="${dim}"></td></tr>`;return;}
+    if(m.sec){h+=`<tr class="sec"><td class="m">${m.sec}</td><td class="t"></td><td class="od"></td><td colspan="${dim}"></td></tr>`;return;}
     const tv=m.v(mtd);
-    h+=`<tr class="${m.muted?'muted':''}${m.sub?' sub':''}"><td class="m">${m.l}${m.hint?`<small>${m.hint}</small>`:''}</td><td class="t">${fmt(tv,m.fmt)}</td>`;
+    h+=`<tr class="${m.muted?'muted':''}${m.sub?' sub':''}"><td class="m">${m.l}${m.hint?`<small>${m.hint}</small>`:''}</td><td class="t">${fmt(tv,m.fmt)}</td><td class="od">${m.muted||m.id==='cumF'?'':fmt(objDiario(m,ym,dim,objMes,isCur),m.fmt)}</td>`;
     days.forEach(k=>{
       const v=val(m,k);
       const ck=mode==='dod'?shift(k,-1):mode==='mom'?sameDayPrevMonth(k):null;
@@ -405,6 +442,7 @@ document.getElementById('tbl').addEventListener('mousemove',e=>{
   const row=(l,x,c)=>`<div class="r"><span>${l}</span><span>${fmt(x,m.fmt,true)}${c!=null&&x?` <span class="${(v/x-1)*(m.dir===-1?-1:1)>=0?'up':'down'}">${pct(v/x-1)}</span>`:''}</span></div>`;
   let html=`<div class="h">${m.l} · ${d.toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'})}${k===TODAY?' (parcial)':''}</div>`;
   html+=`<div class="r"><span>Valor</span><span><b>${fmt(v,m.fmt,true)}</b></span></div>`;
+  {const dk=k.slice(0,7),dd=new Date(+dk.slice(0,4),+dk.slice(5),0).getDate();const od=editable(m)?objDiario(m,dk,dd,{},false):null;if(od!=null)html+=`<div class="r"><span>Objetivo diario</span><span>${fmt(od,m.fmt,true)}</span></div>`;}
   if(m.lim&&ACOS_LIM[k.slice(0,7)])html+=`<div class="r"><span>ACOS límite</span><span>${fmt(ACOS_LIM[k.slice(0,7)],'%')}</span></div>`;
   if(m.obj){const o=m.obj(DAY[k]);html+=`<div class="r"><span>Objetivo</span><span>${fmt(o,m.fmt,true)} · ${nf0.format(v/o*100)}%</span></div>`;}
   if(!m.muted){html+=row('Día anterior',pv,1)+row('Mismo día mes ant.',mv,1);}
@@ -414,12 +452,102 @@ document.getElementById('tbl').addEventListener('mousemove',e=>{
 });
 document.getElementById('tbl').addEventListener('mouseleave',()=>tip.style.display='none');
 
+// ---------- login con Google (Supabase Auth, flujo implícito, sin librerías) ----------
+// Escribir objetivos exige una cuenta @krab-e.com: lo valida el RLS de status_diario_objetivos.
+const AUTH_KEY='sd_auth';
+let AUTH=null; // {token, exp, email}
+function guardarAuth(a){AUTH=a;try{a?sessionStorage.setItem(AUTH_KEY,JSON.stringify(a)):sessionStorage.removeItem(AUTH_KEY);}catch(e){}}
+function leerAuth(){try{const a=JSON.parse(sessionStorage.getItem(AUTH_KEY)||'null');if(a&&a.exp>Date.now()/1000+60)AUTH=a;}catch(e){}}
+async function volverDeGoogle(){
+  const h=new URLSearchParams(location.hash.slice(1));
+  if(!h.get('access_token')&&!h.get('error'))return false;
+  history.replaceState(null,'',location.pathname+location.search);
+  if(h.get('error'))return 'Google no completó el ingreso: '+(h.get('error_description')||h.get('error'));
+  const token=h.get('access_token');
+  const r=await fetch(SB_URL+'/auth/v1/user',{headers:{apikey:SB_KEY,Authorization:'Bearer '+token}});
+  if(!r.ok)return 'No se pudo validar la sesión de Google.';
+  const u=await r.json();const email=(u.email||'').toLowerCase();
+  if(!email.endsWith('@krab-e.com'))return 'La cuenta '+email+' no es de @krab-e.com.';
+  guardarAuth({token,email,exp:Number(h.get('expires_at'))||Date.now()/1000+Number(h.get('expires_in')||3600)});
+  return true;
+}
+function entrarConGoogle(){
+  try{sessionStorage.setItem('sd_abrir','1');}catch(e){}
+  const q=new URLSearchParams({provider:'google',redirect_to:location.origin+location.pathname,prompt:'select_account',hd:'krab-e.com'});
+  location.href=SB_URL+'/auth/v1/authorize?'+q;
+}
+
+// ---------- panel de objetivos ----------
+const dlg=document.getElementById('objdlg');
+const escH=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const unidad=m=>SUM.has(m.id)?'total del mes':'objetivo';
+const sufijo=m=>m.fmt.startsWith('%')?'%':m.fmt.startsWith('$')?'$':'';
+function aInput(m,v){if(v==null)return '';if(m.fmt.startsWith('%'))return nf2.format(v*100).replace(/,00$/,'');if(m.fmt==='d')return nf2.format(v);return nf0.format(v);}
+function deInput(m,t){
+  let s=String(t).trim().replace(/[$%\s]/g,'');if(!s)return null;
+  if(s.includes(','))s=s.replace(/\./g,'').replace(',','.');else if(/^\d{1,3}(\.\d{3})+$/.test(s))s=s.replace(/\./g,'');
+  const n=Number(s);if(!isFinite(n)||n<0)return NaN;
+  return m.fmt.startsWith('%')?n/100:n;
+}
+function abrirObjetivos(msgLogin){
+  const [y,mm]=ym.split('-').map(Number);const nom=MES[mm-1][0].toUpperCase()+MES[mm-1].slice(1)+' '+y;
+  let body='';
+  if(!AUTH){
+    body=`<div class="dlg-b"><p style="margin:14px 0;color:var(--muted)">Para cargar objetivos entrá con tu cuenta de Google <b style="color:var(--text)">@krab-e.com</b>.</p>${msgLogin?`<p style="color:var(--badT)">${escH(msgLogin)}</p>`:''}</div>
+      <div class="dlg-f"><span class="msg"></span><button class="dlg-btn pri" id="dlg-login" type="button">Entrar con Google</button></div>`;
+  }else{
+    const cur=OBJM[ym]||{};let sec='';
+    METRICS.forEach(m=>{
+      if(m.sec){sec=m.sec;return;}
+      if(!editable(m))return;
+      if(sec){body+=`<h3>${sec}</h3>`;sec='';}
+      body+=`<label>${m.l}${m.hint?' · '+m.hint:''}<small>${unidad(m)}${sufijo(m)?' ('+sufijo(m)+')':''}</small><input data-id="${m.id}" inputmode="decimal" autocomplete="off" value="${aInput(m,cur[m.id])}"></label>`;
+    });
+    body=`<div class="dlg-b"><p style="color:var(--muted);font-size:12px;margin-top:10px">Volúmenes: total del mes (el objetivo diario es el total ÷ días del mes). Tasas y costos: el valor objetivo. Vacío = sin objetivo. Facturación y órdenes vienen de la planilla diaria y el ACOS total, del límite cargado en objetivos.</p>${body}</div>
+      <div class="dlg-f"><span class="msg" id="dlg-msg">${escH(AUTH.email)}</span><span><button class="dlg-btn" id="dlg-salir" type="button">Salir</button> <button class="dlg-btn pri" id="dlg-save" type="button">Guardar</button></span></div>`;
+  }
+  dlg.innerHTML=`<div class="dlg-h"><h2>Objetivos de ${nom}</h2><button class="dlg-x" type="button" aria-label="Cerrar" id="dlg-x">×</button></div>`+body;
+  dlg.querySelector('#dlg-x').onclick=()=>dlg.close();
+  const lg=dlg.querySelector('#dlg-login');if(lg)lg.onclick=entrarConGoogle;
+  const sl=dlg.querySelector('#dlg-salir');if(sl)sl.onclick=()=>{guardarAuth(null);abrirObjetivos();};
+  const sv=dlg.querySelector('#dlg-save');if(sv)sv.onclick=guardarObjetivos;
+  if(!dlg.open)dlg.showModal();
+}
+async function guardarObjetivos(){
+  const msg=dlg.querySelector('#dlg-msg');const btn=dlg.querySelector('#dlg-save');
+  const up=[],borrar=[];let mal=0;const cur=OBJM[ym]||{};
+  dlg.querySelectorAll('input[data-id]').forEach(i=>{
+    const m=METRICS.find(x=>x.id===i.dataset.id);const v=deInput(m,i.value);
+    i.classList.toggle('err',Number.isNaN(v));
+    if(Number.isNaN(v)){mal++;return;}
+    if(v==null){if(cur[m.id]!=null)borrar.push(m.id);}else if(v!==cur[m.id])up.push({cliente:CLIENTE,mes:ym,metrica:m.id,valor:v});
+  });
+  if(mal){msg.className='msg err';msg.textContent='Revisá los campos en rojo: tienen que ser números positivos.';return;}
+  if(!up.length&&!borrar.length){msg.className='msg';msg.textContent='No hay cambios.';return;}
+  if(!AUTH||AUTH.exp<Date.now()/1000+30){guardarAuth(null);abrirObjetivos('Tu sesión venció: volvé a entrar.');return;}
+  btn.disabled=true;msg.className='msg';msg.textContent='Guardando…';
+  const H={apikey:SB_KEY,Authorization:'Bearer '+AUTH.token,'Content-Type':'application/json'};
+  const falla=r=>new Error(r.status===401||r.status===403?'sin permiso o sesión vencida':'error '+r.status);
+  try{
+    if(up.length){const r=await fetch(SB_URL+'/rest/v1/status_diario_objetivos?on_conflict=cliente,mes,metrica',{method:'POST',headers:{...H,Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(up)});if(!r.ok)throw falla(r);}
+    if(borrar.length){const r=await fetch(SB_URL+`/rest/v1/status_diario_objetivos?cliente=eq.${CLIENTE}&mes=eq.${ym}&metrica=in.(${borrar.join(',')})`,{method:'DELETE',headers:H});if(!r.ok)throw falla(r);}
+    setObjm(await sbGet(`status_diario_objetivos?select=mes,metrica,valor&cliente=eq.${CLIENTE}`));
+    render(false);msg.className='msg';msg.textContent='Guardado.';
+  }catch(e){msg.className='msg err';msg.textContent='No se guardó ('+e.message+').';}
+  finally{btn.disabled=false;}
+}
+document.getElementById('objbtn').onclick=()=>abrirObjetivos();
+
 (async()=>{
+  leerAuth();
+  let loginMsg=null;try{const r=await volverDeGoogle();if(typeof r==='string')loginMsg=r;}catch(e){loginMsg='No se pudo validar la sesión de Google.';}
   document.getElementById('sub').textContent='Cargando datos…';
   try{ await loadAll(); }
   catch(e){ loadError=e.message; console.error(e); }
   initMonths();
   render();
+  let abrir=false;try{abrir=sessionStorage.getItem('sd_abrir')==='1';sessionStorage.removeItem('sd_abrir');}catch(e){}
+  if(abrir||loginMsg)abrirObjetivos(loginMsg);
 })();
 </script>
 </body>
