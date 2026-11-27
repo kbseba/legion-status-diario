@@ -473,7 +473,9 @@ async function volverDeGoogle(){
 }
 function entrarConGoogle(){
   try{sessionStorage.setItem('sd_abrir','1');}catch(e){}
-  const q=new URLSearchParams({provider:'google',redirect_to:location.origin+location.pathname,prompt:'select_account',hd:'krab-e.com'});
+  // sin barra final en la raíz: Supabase compara la dirección de regreso al pie de la letra contra su lista permitida
+  const vuelta=location.origin+(location.pathname==='/'?'':location.pathname);
+  const q=new URLSearchParams({provider:'google',redirect_to:vuelta,prompt:'select_account',hd:'krab-e.com'});
   location.href=SB_URL+'/auth/v1/authorize?'+q;
 }
 
