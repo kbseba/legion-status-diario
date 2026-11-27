@@ -117,7 +117,7 @@ tbody tr:not(.sec):hover td{border-bottom-color:var(--line2)}
   <header>
     <div>
       <div class="eyebrow">Status diario</div>
-      <h1>Legión Extranjera</h1>
+      <h1 id="titulo">Legión Extranjera</h1>
       <div class="sub" id="sub"></div>
     </div>
     <div class="controls">
@@ -144,17 +144,26 @@ tbody tr:not(.sec):hover td{border-bottom-color:var(--line2)}
   </div>
 
   <p class="notes">
-    <b>Fuentes:</b> facturación y órdenes de Tiendanube (órdenes pagas, <code>order_total_paid</code>); inversión y métricas de Meta Ads y Google Ads; objetivos diarios de la planilla “Legion - interno facturacion”.
+    <b>Fuentes:</b> facturación y órdenes de Tiendanube (órdenes pagas, <code>order_total_paid</code>); inversión y métricas de Meta Ads y Google Ads; objetivos diarios de facturación y órdenes de la planilla diaria del seller o, si no tiene, el objetivo mensual repartido en partes iguales.
     <b>ACOS</b> = inversión ÷ facturación (más bajo es mejor). El ACOS total usa facturación de Tiendanube y se pinta contra el ACOS límite del mes de la tabla <code>objetivos</code>; el de Meta usa el valor de compra que reporta Meta y el de Google, los ingresos de GA4 (google / cpc).
     Tiendanube no expone sesiones: las sesiones salen de GA4, igual que las transacciones e ingresos de Google Ads (google / cpc), porque la plataforma no trae conversiones. GA4 llega con demora, así que hoy esas filas no se pintan.
-    Datos en vivo desde Supabase (vista <code>legion_status_diario</code>); se actualizan al recargar la página.
+    Datos en vivo desde Supabase (vista <code id="vistaNombre">legion_status_diario</code>); se actualizan al recargar la página.
   </p>
 </div>
 <div id="tip"></div>
 <dialog id="objdlg"></dialog>
 
 <script>
-// ---------- datos: Supabase, vista legion_status_diario (una fila por día) ----------
+// ================== CONFIGURACIÓN DEL SELLER ==================
+// Lo único que cambia de un seller a otro. Ver REPLICAR.md.
+const CONFIG={
+  prefijo:'legion',                    // prefijo de sus tablas en Supabase (legion_tiendanube_orders, legion_meta_ads…)
+  nombre:'Legión Extranjera',          // título del tablero
+  clienteObjetivos:'legion extranjera' // valor exacto de la columna cliente en la tabla objetivos (sin importar mayúsculas)
+};
+// ==============================================================
+
+// ---------- datos: Supabase, vista <prefijo>_status_diario (una fila por día) ----------
 // Clave publicable: solo lectura, protegida por RLS.
 const SB_URL='https://yixbnmwdzexjygmtszii.supabase.co';
 const SB_KEY='sb_publishable_Scfh5GvD_1yBmNJWRQePEg_2AVeeV-q';
@@ -167,7 +176,9 @@ const MAP={o:'ordenes',f:'facturacion',u:'unidades',pl:'lineas_producto',po:'ord
 const FIELDS=Object.keys(MAP).filter(f=>f!=='objF'&&f!=='objO');
 const DAY={}; // 'YYYY-MM-DD' -> registro
 const OBJ_MES={}; // 'YYYY-MM' -> objetivo mensual de facturación de la tabla `objetivos` (control)
-const CLIENTE='legion'; // clave del seller en status_diario_objetivos
+const CLIENTE=CONFIG.prefijo; // clave del seller en status_diario_objetivos
+const OBJ_ORD_MES={}; // 'YYYY-MM' -> objetivo mensual de órdenes de `objetivos`
+const OBJ_REPARTIDO=new Set(); // meses sin planilla diaria: el objetivo mensual se reparte en partes iguales
 const OBJM={}; // 'YYYY-MM' -> {métrica: valor mensual}
 const ACOS_LIM={}; // 'YYYY-MM' -> ACOS límite como fracción (en `objetivos` se guarda en puntos: 1.5 = 1,5 %)
 let loadError=null, loadWarn=null;
@@ -195,16 +206,27 @@ function setObjm(rows){
   Object.keys(OBJM).forEach(k=>delete OBJM[k]);
   (Array.isArray(rows)?rows:[]).forEach(r=>{const v=Number(r.valor);if(!/^\d{4}-\d{2}$/.test(r.mes)||!isFinite(v))return;(OBJM[r.mes]=OBJM[r.mes]||{})[r.metrica]=v;});
 }
+// Si un mes no tiene ningún objetivo diario (el seller no tiene planilla diaria), se usa el mensual de `objetivos` ÷ días del mes.
+function repartirObjetivoMensual(){
+  OBJ_REPARTIDO.clear();
+  new Set([...Object.keys(OBJ_MES),...Object.keys(OBJ_ORD_MES)]).forEach(ymk=>{
+    const [y,m]=ymk.split('-').map(Number),dim=new Date(y,m,0).getDate();
+    const dias=[...Array(dim)].map((_,i)=>key(y,m,i+1));
+    if(dias.some(k=>DAY[k]&&(DAY[k].objF!=null||DAY[k].objO!=null)))return; // ya tiene objetivos diarios
+    dias.forEach(k=>{DAY[k]=DAY[k]||{};DAY[k].objF=OBJ_MES[ymk]!=null?OBJ_MES[ymk]/dim:null;DAY[k].objO=OBJ_ORD_MES[ymk]!=null?OBJ_ORD_MES[ymk]/dim:null;});
+    OBJ_REPARTIDO.add(ymk);
+  });
+}
 async function loadAll(){
   const [ty,tm]=TODAY.split('-').map(Number);
   const d0=new Date(ty,tm-13,1), desde=key(d0.getFullYear(),d0.getMonth()+1,1); // 13 meses: alcanza para comparar contra el mes anterior
   const [rows,mensual,ult,objm]=await Promise.all([
-    sbGet(`legion_status_diario?select=*&fecha=gte.${desde}&order=fecha`),
-    sbGet(`objetivos?select=fecha,facturacion,acos_limite&cliente=ilike.legi*n%20extranjera&fecha=like.*-20*`),
-    sbGet(`legion_tiendanube_orders?select=loaded_at&order=loaded_at.desc&limit=1`),
+    sbGet(`${CONFIG.prefijo}_status_diario?select=*&fecha=gte.${desde}&order=fecha`),
+    sbGet(`objetivos?select=fecha,facturacion,ordenes,acos_limite&cliente=ilike.${encodeURIComponent(CONFIG.clienteObjetivos)}&fecha=like.*-20*`),
+    sbGet(`${CONFIG.prefijo}_tiendanube_orders?select=loaded_at&order=loaded_at.desc&limit=1`),
     sbGet(`status_diario_objetivos?select=mes,metrica,valor&cliente=eq.${CLIENTE}`)
   ]);
-  if(!Array.isArray(rows)) throw new Error('respuesta inesperada de legion_status_diario');
+  if(!Array.isArray(rows)) throw new Error(`respuesta inesperada de ${CONFIG.prefijo}_status_diario`);
   if(rows.length>=1000) loadWarn='La consulta llegó al límite de 1000 filas: puede faltar el final del período.';
   rows.forEach(r=>{
     if(!/^\d{4}-\d{2}-\d{2}$/.test(r.fecha)) return;
@@ -212,8 +234,9 @@ async function loadAll(){
     for(const [k,col] of Object.entries(MAP)){const n=r[col]==null?null:Number(r[col]);o[k]=n!=null&&isFinite(n)?n:null;}
     DAY[r.fecha]=o;
   });
-  (Array.isArray(mensual)?mensual:[]).forEach(r=>{const m=/^(\d{2})-(\d{4})$/.exec(r.fecha||'');if(!m)return;const k=m[2]+'-'+m[1];if(r.facturacion!=null)OBJ_MES[k]=Number(r.facturacion);const L=Number(r.acos_limite);if(r.acos_limite!=null&&isFinite(L)&&L>0)ACOS_LIM[k]=L/100;});
+  (Array.isArray(mensual)?mensual:[]).forEach(r=>{const m=/^(\d{2})-(\d{4})$/.exec(r.fecha||'');if(!m)return;const k=m[2]+'-'+m[1];if(r.facturacion!=null)OBJ_MES[k]=Number(r.facturacion);if(r.ordenes!=null&&isFinite(Number(r.ordenes)))OBJ_ORD_MES[k]=Number(r.ordenes);const L=Number(r.acos_limite);if(r.acos_limite!=null&&isFinite(L)&&L>0)ACOS_LIM[k]=L/100;});
   setObjm(objm);
+  repartirObjetivoMensual();
   if(Array.isArray(ult)&&ult[0]&&ult[0].loaded_at){const p=arParts(new Date(ult[0].loaded_at));LAST_LOAD={date:`${p.year}-${p.month}-${p.day}`,hm:`${p.hour}:${p.minute}`};}
 }
 
@@ -539,6 +562,10 @@ async function guardarObjetivos(){
   finally{btn.disabled=false;}
 }
 document.getElementById('objbtn').onclick=()=>abrirObjetivos();
+
+document.title='Status Diario · '+CONFIG.nombre;
+document.getElementById('titulo').textContent=CONFIG.nombre;
+document.getElementById('vistaNombre').textContent=CONFIG.prefijo+'_status_diario';
 
 (async()=>{
   leerAuth();
