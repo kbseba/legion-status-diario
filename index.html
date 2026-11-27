@@ -124,7 +124,7 @@ tbody tr:not(.sec):hover td{border-bottom-color:var(--line2)}
 
   <p class="notes">
     <b>Fuentes:</b> facturación y órdenes de Tiendanube (órdenes pagas, <code>order_total_paid</code>); inversión y métricas de Meta Ads y Google Ads; objetivos diarios de la planilla “Legion - interno facturacion”.
-    <b>ROAS blended</b> = facturación Tiendanube ÷ inversión Meta + Google.
+    <b>ACOS</b> = inversión ÷ facturación (más bajo es mejor). El ACOS total usa facturación de Tiendanube y se pinta contra el ACOS límite del mes de la tabla <code>objetivos</code>; el de Meta usa el valor de compra que reporta Meta y el de Google, los ingresos de GA4 (google / cpc).
     Tiendanube no expone sesiones: las sesiones salen de GA4, igual que las transacciones e ingresos de Google Ads (google / cpc), porque la plataforma no trae conversiones. GA4 llega con demora, así que hoy esas filas no se pintan.
     Datos en vivo desde Supabase (vista <code>legion_status_diario</code>); se actualizan al recargar la página.
   </p>
@@ -145,6 +145,7 @@ const MAP={o:'ordenes',f:'facturacion',u:'unidades',pl:'lineas_producto',po:'ord
 const FIELDS=Object.keys(MAP).filter(f=>f!=='objF'&&f!=='objO');
 const DAY={}; // 'YYYY-MM-DD' -> registro
 const OBJ_MES={}; // 'YYYY-MM' -> objetivo mensual de facturación de la tabla `objetivos` (control)
+const ACOS_LIM={}; // 'YYYY-MM' -> ACOS límite como fracción (en `objetivos` se guarda en puntos: 1.5 = 1,5 %)
 let loadError=null, loadWarn=null;
 async function sbGet(path){
   const r=await fetch(SB_URL+'/rest/v1/'+path,{headers:{apikey:SB_KEY,Authorization:'Bearer '+SB_KEY}});
@@ -171,7 +172,7 @@ async function loadAll(){
   const d0=new Date(ty,tm-13,1), desde=key(d0.getFullYear(),d0.getMonth()+1,1); // 13 meses: alcanza para comparar contra el mes anterior
   const [rows,mensual,ult]=await Promise.all([
     sbGet(`legion_status_diario?select=*&fecha=gte.${desde}&order=fecha`),
-    sbGet(`objetivos?select=fecha,facturacion&cliente=ilike.legi*n%20extranjera&fecha=like.*-20*`),
+    sbGet(`objetivos?select=fecha,facturacion,acos_limite&cliente=ilike.legi*n%20extranjera&fecha=like.*-20*`),
     sbGet(`legion_tiendanube_orders?select=loaded_at&order=loaded_at.desc&limit=1`)
   ]);
   if(!Array.isArray(rows)) throw new Error('respuesta inesperada de legion_status_diario');
@@ -182,7 +183,7 @@ async function loadAll(){
     for(const [k,col] of Object.entries(MAP)){const n=r[col]==null?null:Number(r[col]);o[k]=n!=null&&isFinite(n)?n:null;}
     DAY[r.fecha]=o;
   });
-  (Array.isArray(mensual)?mensual:[]).forEach(r=>{const m=/^(\d{2})-(\d{4})$/.exec(r.fecha||'');if(m&&r.facturacion!=null)OBJ_MES[m[2]+'-'+m[1]]=Number(r.facturacion);});
+  (Array.isArray(mensual)?mensual:[]).forEach(r=>{const m=/^(\d{2})-(\d{4})$/.exec(r.fecha||'');if(!m)return;const k=m[2]+'-'+m[1];if(r.facturacion!=null)OBJ_MES[k]=Number(r.facturacion);const L=Number(r.acos_limite);if(r.acos_limite!=null&&isFinite(L)&&L>0)ACOS_LIM[k]=L/100;});
   if(Array.isArray(ult)&&ult[0]&&ult[0].loaded_at){const p=arParts(new Date(ult[0].loaded_at));LAST_LOAD={date:`${p.year}-${p.month}-${p.day}`,hm:`${p.hour}:${p.minute}`};}
 }
 
@@ -203,7 +204,7 @@ const METRICS = [
   {id:'cvr',   l:'Tasa de conversión', fmt:'%2', dir:1, v:r=>div(r.o,r.ses), hint:'órdenes / sesiones', lag:true},
   {sec:'Inversión total'},
   {id:'inv',   l:'Inversión Meta + Google', fmt:'$', dir:0, v:r=>r.msp==null?null:(r.msp||0)+(r.gsp||0)},
-  {id:'roasB', l:'ROAS blended',     fmt:'x', dir:1, v:r=>div(r.f,(r.msp||0)+(r.gsp||0))},
+  {id:'acos',  l:'ACOS',             fmt:'%', dir:-1, lim:true, v:r=>r.f?div((r.msp||0)+(r.gsp||0),r.f):null, hint:'vs límite'},
   {id:'cpp',   l:'Costo por orden', fmt:'$k', dir:-1, v:r=>div((r.msp||0)+(r.gsp||0),r.o)},
   {sec:'Meta Ads'},
   {id:'msp',   l:'Inversión',        fmt:'$', dir:0, v:r=>r.msp},
@@ -214,7 +215,7 @@ const METRICS = [
   {id:'mpu',   l:'Compras',          fmt:'n', dir:1, v:r=>r.mpu},
   {id:'mcvr',  l:'Tasa de conversión', fmt:'%', dir:1, v:r=>div(r.mpu,r.lpv), hint:'compras / visitas'},
   {id:'mcpa',  l:'Costo por compra', fmt:'$k', dir:-1, v:r=>div(r.msp,r.mpu)},
-  {id:'mroas', l:'ROAS',             fmt:'x', dir:1, v:r=>div(r.mv,r.msp)},
+  {id:'macos', l:'ACOS',             fmt:'%', dir:-1, v:r=>div(r.msp,r.mv), hint:'valor Meta'},
   {sec:'Google Ads'},
   {id:'gsp',   l:'Inversión',        fmt:'$', dir:0, v:r=>r.gsp},
   {id:'gbsp',  l:'Search Brand',     fmt:'$', dir:0, v:r=>r.bsp, sub:true},
@@ -230,7 +231,7 @@ const METRICS = [
   {id:'gat',   l:'Transacciones',    fmt:'n', dir:1, v:r=>r.gat, hint:'GA4', lag:true},
   {id:'gcvr',  l:'Tasa de conversión', fmt:'%2', dir:1, v:r=>div(r.gat,r.gas), hint:'GA4', lag:true},
   {id:'gcpa',  l:'Costo por transacc.', fmt:'$k', dir:-1, v:r=>div(r.gsp,r.gat), hint:'GA4', lag:true},
-  {id:'groas', l:'ROAS',             fmt:'x', dir:1, v:r=>div(r.gar,r.gsp), hint:'GA4', lag:true},
+  {id:'gacos', l:'ACOS',             fmt:'%', dir:-1, v:r=>div(r.gsp,r.gar), hint:'GA4', lag:true},
 ];
 
 // ---------- formato ----------
@@ -292,6 +293,7 @@ function cellStyle(m,k,v,cmp){
   }
   if(m.dir==='obj') return objColor(div(v,m.obj(DAY[k])));
   if(m.dir==='objpct') return objColor(v);
+  if(m.lim&&ACOS_LIM[k.slice(0,7)]) return objColor(ACOS_LIM[k.slice(0,7)]/v); // dentro del límite = verde
   const st=m._stats; if(!st||st.max===st.min) return '';
   const t=(v-st.min)/(st.max-st.min);
   if(m.dir===0) return bg(C.or,.04+t*.4);
@@ -346,7 +348,7 @@ function render(scroll=true){
     {l:'vs objetivo a la fecha',v:pct(mtd.f/objHoy.objF-1),cls:mtd.f>=objHoy.objF?'up':'down',s:`objetivo a esta hora ${fmt(objHoy.objF,'$')}`},
     {l:'Proyección de cierre',v:fmt(proy,'$'),s:`${p0(proy/objMes.objF*100)}% del objetivo mensual`},
     {l:'Órdenes',v:nf0.format(mtd.o),s:`objetivo a esta hora ${p0(objHoy.objO)} · ticket ${fmt(mtd.f/mtd.o,'$k')}`},
-    {l:'Inversión Meta + Google',v:fmt(inv,'$'),s:`ROAS blended ${fmt(mtd.f/inv,'x')} · ${nf1.format(inv/mtd.f*100)}% de la fact.`},
+    {l:'Inversión Meta + Google',v:fmt(inv,'$'),s:`ACOS ${fmt(inv/mtd.f,'%')}${ACOS_LIM[ym]?` · límite ${fmt(ACOS_LIM[ym],'%')}`:''}`},
   ];
   document.getElementById('kpis').innerHTML=kp.map(k=>`<div class="kpi"><div class="l">${k.l}</div><div class="v ${k.cls||''}">${k.v}</div><div class="s">${k.s}</div>${k.bar?`<div class="bar"><i style="width:${Math.min(k.bar[0],1)*100}%"></i><b style="left:${k.bar[1]*100}%" title="ritmo ideal"></b></div>`:''}</div>`).join('');
 
@@ -403,6 +405,7 @@ document.getElementById('tbl').addEventListener('mousemove',e=>{
   const row=(l,x,c)=>`<div class="r"><span>${l}</span><span>${fmt(x,m.fmt,true)}${c!=null&&x?` <span class="${(v/x-1)*(m.dir===-1?-1:1)>=0?'up':'down'}">${pct(v/x-1)}</span>`:''}</span></div>`;
   let html=`<div class="h">${m.l} · ${d.toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'})}${k===TODAY?' (parcial)':''}</div>`;
   html+=`<div class="r"><span>Valor</span><span><b>${fmt(v,m.fmt,true)}</b></span></div>`;
+  if(m.lim&&ACOS_LIM[k.slice(0,7)])html+=`<div class="r"><span>ACOS límite</span><span>${fmt(ACOS_LIM[k.slice(0,7)],'%')}</span></div>`;
   if(m.obj){const o=m.obj(DAY[k]);html+=`<div class="r"><span>Objetivo</span><span>${fmt(o,m.fmt,true)} · ${nf0.format(v/o*100)}%</span></div>`;}
   if(!m.muted){html+=row('Día anterior',pv,1)+row('Mismo día mes ant.',mv,1);}
   tip.innerHTML=html;tip.style.display='block';
