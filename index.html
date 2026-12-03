@@ -80,6 +80,7 @@ tr.sec td.od{background:#1c1c1c}
 thead th.m,thead th.t{z-index:4}
 td.d{min-width:76px;font-weight:500}
 td.d.fut{color:var(--faint)}
+td.d.parc{color:var(--muted);font-style:italic}
 td.m small{color:var(--faint);font-size:11px;margin-left:6px}
 tr.sub td.m{padding-left:32px;color:var(--muted)}
 tr.sub td.d,tr.sub td.t{font-weight:400}
@@ -200,6 +201,8 @@ const arParts=d=>Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:AR
 const nowAR=arParts(new Date());
 const TODAY=`${nowAR.year}-${nowAR.month}-${nowAR.day}`;
 let LAST_LOAD=null; // {date,hm}: última carga de Tiendanube, hora Argentina
+let GA4_LOAD=null;  // {date,hm}: última carga de GA4. Ese día y los siguientes tienen GA4 incompleto
+const parcialGA4=k=>!!GA4_LOAD&&k>=GA4_LOAD.date;
 
 // ---------- carga ----------
 function setObjm(rows){
@@ -220,11 +223,12 @@ function repartirObjetivoMensual(){
 async function loadAll(){
   const [ty,tm]=TODAY.split('-').map(Number);
   const d0=new Date(ty,tm-13,1), desde=key(d0.getFullYear(),d0.getMonth()+1,1); // 13 meses: alcanza para comparar contra el mes anterior
-  const [rows,mensual,ult,objm]=await Promise.all([
+  const [rows,mensual,ult,objm,ultGa4]=await Promise.all([
     sbGet(`${CONFIG.prefijo}_status_diario?select=*&fecha=gte.${desde}&order=fecha`),
     sbGet(`objetivos?select=fecha,facturacion,ordenes,acos_limite&cliente=ilike.${encodeURIComponent(CONFIG.clienteObjetivos)}&fecha=like.*-20*`),
     sbGet(`${CONFIG.prefijo}_tiendanube_orders?select=loaded_at&order=loaded_at.desc&limit=1`),
-    sbGet(`status_diario_objetivos?select=mes,metrica,valor&cliente=eq.${CLIENTE}`)
+    sbGet(`status_diario_objetivos?select=mes,metrica,valor&cliente=eq.${CLIENTE}`),
+    sbGet(`${CONFIG.prefijo}_ga4_sessions?select=loaded_at&order=loaded_at.desc.nullslast&limit=1`).catch(()=>[])
   ]);
   if(!Array.isArray(rows)) throw new Error(`respuesta inesperada de ${CONFIG.prefijo}_status_diario`);
   if(rows.length>=1000) loadWarn='La consulta llegó al límite de 1000 filas: puede faltar el final del período.';
@@ -237,6 +241,7 @@ async function loadAll(){
   (Array.isArray(mensual)?mensual:[]).forEach(r=>{const m=/^(\d{2})-(\d{4})$/.exec(r.fecha||'');if(!m)return;const k=m[2]+'-'+m[1];if(r.facturacion!=null)OBJ_MES[k]=Number(r.facturacion);if(r.ordenes!=null&&isFinite(Number(r.ordenes)))OBJ_ORD_MES[k]=Number(r.ordenes);const L=Number(r.acos_limite);if(r.acos_limite!=null&&isFinite(L)&&L>0)ACOS_LIM[k]=L/100;});
   setObjm(objm);
   repartirObjetivoMensual();
+  if(Array.isArray(ultGa4)&&ultGa4[0]&&ultGa4[0].loaded_at){const p=arParts(new Date(ultGa4[0].loaded_at));GA4_LOAD={date:`${p.year}-${p.month}-${p.day}`,hm:`${p.hour}:${p.minute}`};}
   if(Array.isArray(ult)&&ult[0]&&ult[0].loaded_at){const p=arParts(new Date(ult[0].loaded_at));LAST_LOAD={date:`${p.year}-${p.month}-${p.day}`,hm:`${p.hour}:${p.minute}`};}
 }
 
@@ -346,6 +351,7 @@ function cellStyle(m,k,v,cmp){
   if(v==null||m.dir==null) return '';
   // hoy es parcial: los volúmenes y el cumplimiento no se pintan contra días completos
   if(k===TODAY&&(m.lag||m.dir==='obj'||m.dir==='objpct'||m.dir===0)) return '';
+  if(m.lag&&parcialGA4(k)) return ''; // GA4 todavía no cargó el día completo
   if(mode!=='val'){
     if(cmp==null||!cmp) return '';
     const d=v/cmp-1; if(m.dir===0) return bg(C.or,.05+Math.min(Math.abs(d)/.6,1)*.35);
@@ -367,17 +373,20 @@ function render(scroll=true){
   const done=days.filter(k=>hasData(DAY[k]));
   const isCur=ym===TODAY.slice(0,7);
   const mtd=sumRecs(done);
+  const mtdGa4=sumRecs(done.filter(k=>!parcialGA4(k)));
   const full=done.filter(k=>k!==TODAY);
 
   // escala por fila (sólo días completos)
-  METRICS.forEach(m=>{if(!m.v)return;const vs=full.map(k=>val(m,k)).filter(v=>v!=null&&isFinite(v));m._stats=vs.length?{min:Math.min(...vs),max:Math.max(...vs)}:null;});
+  METRICS.forEach(m=>{if(!m.v)return;const vs=full.filter(k=>!(m.lag&&parcialGA4(k))).map(k=>val(m,k)).filter(v=>v!=null&&isFinite(v));m._stats=vs.length?{min:Math.min(...vs),max:Math.max(...vs)}:null;});
 
   // subtítulo y KPIs
   // hora de corte de hoy = última carga de Tiendanube, si fue hoy
   const hora=LAST_LOAD&&LAST_LOAD.date===TODAY?LAST_LOAD.hm:'';
   const nomMes=`${MES[mm-1][0].toUpperCase()+MES[mm-1].slice(1)} ${y}`;
-  const cargado=LAST_LOAD?` · Tiendanube actualizado ${LAST_LOAD.date===TODAY?'hoy':LAST_LOAD.date.split('-').reverse().join('/')} ${LAST_LOAD.hm} h`:'';
+  const ga4txt=GA4_LOAD&&GA4_LOAD.date<TODAY?` · GA4 actualizado ${GA4_LOAD.date.split('-').reverse().join('/')} ${GA4_LOAD.hm} h`:'';
+  const cargado0=LAST_LOAD?` · Tiendanube actualizado ${LAST_LOAD.date===TODAY?'hoy':LAST_LOAD.date.split('-').reverse().join('/')} ${LAST_LOAD.hm} h`:'';
   const todayDay=+TODAY.slice(8);
+  const cargado=cargado0+ga4txt;
   document.getElementById('sub').textContent = isCur ? `${nomMes} · día ${todayDay} de ${dim}${cargado}` : `${nomMes} · mes cerrado`;
   const objMes=sumRecs(days);
   const frac=hora?(+hora.slice(0,2)+ +hora.slice(3)/60)/24:0;
@@ -420,7 +429,7 @@ function render(scroll=true){
   h+='</tr></thead><tbody>';
   METRICS.forEach(m=>{
     if(m.sec){h+=`<tr class="sec"><td class="m">${m.sec}</td><td class="t"></td><td class="od"></td><td colspan="${dim}"></td></tr>`;return;}
-    const tv=m.v(mtd);
+    const tv=m.v(m.lag?mtdGa4:mtd);
     h+=`<tr class="${m.muted?'muted':''}${m.sub?' sub':''}"><td class="m">${m.l}${m.hint?`<small>${m.hint}</small>`:''}</td><td class="t">${fmt(tv,m.fmt)}</td><td class="od">${m.muted||m.id==='cumF'?'':fmt(objDiario(m,ym,dim,objMes,isCur),m.fmt)}</td>`;
     days.forEach(k=>{
       const v=val(m,k);
@@ -431,7 +440,7 @@ function render(scroll=true){
       if(mode!=='val'&&!m.muted&&v!=null&&cmp){const d=v/cmp-1;const dir=m.dir===0?0:(m.dir==='obj'||m.dir==='objpct'?1:m.dir);
         inner+=`<span class="dl ${dir*d>0?'up':dir*d<0?'down':''}">${pct(d)}</span>`;two=' two';}
       if(v==null&&fut&&!m.keepFuture) inner='';
-      h+=`<td class="d${fut?' fut':''}${two}${k===TODAY?' today':''}" style="${fut?'':cellStyle(m,k,v,cmp)}" data-m="${m.id}" data-k="${k}">${inner}</td>`;
+      h+=`<td class="d${fut?' fut':''}${two}${k===TODAY?' today':''}${m.lag&&parcialGA4(k)&&!fut?' parc':''}" style="${fut?'':cellStyle(m,k,v,cmp)}" data-m="${m.id}" data-k="${k}">${inner}</td>`;
     });
     h+='</tr>';
   });
@@ -466,6 +475,7 @@ document.getElementById('tbl').addEventListener('mousemove',e=>{
   let html=`<div class="h">${m.l} · ${d.toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'})}${k===TODAY?' (parcial)':''}</div>`;
   html+=`<div class="r"><span>Valor</span><span><b>${fmt(v,m.fmt,true)}</b></span></div>`;
   {const dk=k.slice(0,7),dd=new Date(+dk.slice(0,4),+dk.slice(5),0).getDate();const od=editable(m)?objDiario(m,dk,dd,{},false):null;if(od!=null)html+=`<div class="r"><span>Objetivo diario</span><span>${fmt(od,m.fmt,true)}</span></div>`;}
+  if(m.lag&&parcialGA4(k)&&k!==TODAY)html+=`<div class="r"><span>GA4 incompleto</span><span>carga ${GA4_LOAD.date.split('-').reverse().join('/')} ${GA4_LOAD.hm} h</span></div>`;
   if(m.lim&&ACOS_LIM[k.slice(0,7)])html+=`<div class="r"><span>ACOS límite</span><span>${fmt(ACOS_LIM[k.slice(0,7)],'%')}</span></div>`;
   if(m.obj){const o=m.obj(DAY[k]);html+=`<div class="r"><span>Objetivo</span><span>${fmt(o,m.fmt,true)} · ${nf0.format(v/o*100)}%</span></div>`;}
   if(!m.muted){html+=row('Día anterior',pv,1)+row('Mismo día mes ant.',mv,1);}
